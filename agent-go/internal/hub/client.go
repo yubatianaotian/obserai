@@ -29,7 +29,10 @@ func NewClient(hubURL, token, envID, caPath, clientCertPath, clientKeyPath strin
 	if err != nil {
 		return nil, fmt.Errorf("读取 Hub CA 证书失败: %w", err)
 	}
-	pool := x509.NewCertPool()
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
 	if !pool.AppendCertsFromPEM(caPEM) {
 		return nil, fmt.Errorf("解析 Hub CA 证书失败")
 	}
