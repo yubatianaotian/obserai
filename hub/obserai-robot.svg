@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 88" fill="none">
+<defs>
+<linearGradient id="robot-shell" x1="18" y1="14" x2="62" y2="78" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset="1" stop-color="#b9d9df"/></linearGradient>
+<linearGradient id="robot-face" x1="22" y1="24" x2="59" y2="52" gradientUnits="userSpaceOnUse"><stop stop-color="#24465b"/><stop offset="1" stop-color="#10283c"/></linearGradient>
+<linearGradient id="robot-mint" x1="27" y1="55" x2="53" y2="78" gradientUnits="userSpaceOnUse"><stop stop-color="#83e2d6"/><stop offset="1" stop-color="#23a49f"/></linearGradient>
+</defs>
+<ellipse cx="40" cy="83" rx="22" ry="3" fill="#071c2c" opacity=".2"/>
+<path d="M40 17V10" stroke="#b6d9df" stroke-width="4" stroke-linecap="round"/>
+<circle cx="40" cy="7" r="5" fill="#79dfcd"/><circle cx="38.5" cy="5.5" r="1.5" fill="#d8fff3"/>
+<rect x="21" y="73" width="14" height="10" rx="5" fill="#d8eaee"/><rect x="45" y="73" width="14" height="10" rx="5" fill="#d8eaee"/>
+<rect x="11" y="58" width="11" height="18" rx="5.5" transform="rotate(14 11 58)" fill="url(#robot-shell)"/>
+<rect x="61" y="55" width="11" height="18" rx="5.5" transform="rotate(-21 61 55)" fill="url(#robot-shell)"/>
+<rect x="20" y="53" width="40" height="26" rx="12" fill="url(#robot-shell)"/>
+<rect x="27" y="58" width="26" height="15" rx="7" fill="url(#robot-mint)"/>
+<path d="m33 66 4 3 9-7" stroke="#f1fff9" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="5" y="29" width="10" height="19" rx="5" fill="#58bfb9"/><rect x="65" y="29" width="10" height="19" rx="5" fill="#58bfb9"/>
+<rect x="11" y="16" width="58" height="42" rx="18" fill="url(#robot-shell)"/>
+<path d="M26 20h27" stroke="#fff" stroke-width="2.5" stroke-linecap="round" opacity=".8"/>
+<rect x="18" y="24" width="44" height="27" rx="12" fill="url(#robot-face)"/>
+<rect x="27" y="31" width="5.5" height="9" rx="2.75" fill="#8df1de"/><rect x="47.5" y="31" width="5.5" height="9" rx="2.75" fill="#8df1de"/>
+<path d="M35 43q5 4 10 0" stroke="#8df1de" stroke-width="2" stroke-linecap="round"/>
+<ellipse cx="23" cy="42" rx="2.5" ry="1.4" fill="#f6a49c" opacity=".8"/><ellipse cx="57" cy="42" rx="2.5" ry="1.4" fill="#f6a49c" opacity=".8"/>
+</svg>

@@ -1,0 +1,30 @@
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Go binaries & build artifacts
+bin/
+agent-go/bin/
+*.exe
+*.test
+*.out
+
+# Python cache & virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Runtime state, databases, secrets & certs
+*.db
+*.db-journal
+*.sqlite
+*.env
+.env*
+certs/
+*.crt
+*.key
+*.pem
+state.json

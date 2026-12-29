@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ObserAI 运维与告警控制台 v2</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" aria-label="主导航">
+    <div class="brand">
+      <img src="/static/obserai-robot.svg" alt="ObserAI">
+      <div>
+        <div class="brand-title">ObserAI</div>
+        <div class="brand-sub">AIOps 告警与自愈中心 v2</div>
+      </div>
+    </div>
+
+    <div class="nav-group-label">告警中心</div>
+    <nav id="sidebarNav">
+      <a href="#alerts" data-view="alerts" class="active">
+        <span class="nav-left"><span>🚨</span>实时告警</span>
+        <span class="nav-badge zero" id="navAlertBadge">0</span>
+      </a>
+      <a href="#rules" data-view="rules">
+        <span class="nav-left"><span>⚙️</span>告警规则</span>
+      </a>
+      <a href="#silences" data-view="silences">
+        <span class="nav-left"><span>🔕</span>静默配置</span>
+      </a>
+      <a href="#history" data-view="history">
+        <span class="nav-left"><span>📜</span>告警历史与通知</span>
+      </a>
+
+      <div class="nav-group-label">集群与自愈</div>
+      <a href="#overview" data-view="overview">
+        <span class="nav-left"><span>🖥️</span>环境概览</span>
+      </a>
+      <a href="#workloads" data-view="workloads">
+        <span class="nav-left"><span>📦</span>工作负载与存储</span>
+      </a>
+      <a href="#ai" data-view="ai">
+        <span class="nav-left"><span>🤖</span>AI 决策与助手</span>
+      </a>
+      <a href="#remediation" data-view="remediation">
+        <span class="nav-left"><span>🛡️</span>自愈策略与审计</span>
+      </a>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div id="webhookStatus">飞书通知：检测中…</div>
+      <div id="lastRefresh" style="margin-top:4px;">上次同步：—</div>
+    </div>
+  </aside>
+
+  <div class="main-wrap">
+    <header class="topbar">
+      <div class="topbar-title">
+        <h1 id="pageTitle">实时告警中心</h1>
+        <p id="pageDesc">统一收敛 Pod 异常、频繁重启、PVC 容量、Warning 事件与 Agent 失联告警，支持确认、静默与飞书推送。</p>
+      </div>
+      <div class="topbar-actions">
+        <select id="globalEnvSelect" aria-label="选择环境"></select>
+        <button class="secondary" id="btnRefresh">刷新</button>
+        <button id="btnTestNotify">测试飞书推送</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- 1. 实时告警中心 -->
+      <section id="view-alerts" class="view">
+        <div class="kpi-grid" id="alertKpis"></div>
+        <div class="panel">
+          <div class="panel-header">
+            <h2>告警列表</h2>
+            <div class="toolbar">
+              <select id="filterAlertStatus">
+                <option value="active">未恢复（触发中 + 已确认）</option>
+                <option value="firing">仅触发中 (Firing)</option>
+                <option value="acknowledged">仅已确认 (Ack)</option>
+                <option value="resolved">已恢复 (Resolved)</option>
+                <option value="all">全部状态</option>
+              </select>
+              <select id="filterAlertSeverity">
+                <option value="all">全部级别</option>
+                <option value="critical">严重 (Critical)</option>
+                <option value="warning">警告 (Warning)</option>
+                <option value="info">提示 (Info)</option>
+              </select>
+              <input type="search" id="filterAlertSearch" placeholder="搜索资源 / 命名空间 / 规则…">
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>级别 / 状态</th>
+                  <th>环境 / 命名空间</th>
+                  <th>告警标题与摘要</th>
+                  <th>触发规则</th>
+                  <th>首次 / 最近触发</th>
+                  <th>飞书通知</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="alertsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 告警规则 -->
+      <section id="view-rules" class="view" hidden>
+        <div class="panel">
+          <div class="panel-header">
+            <h2>告警规则配置</h2>
+            <div class="toolbar">
+              <button id="btnNewRule">+ 新建规则</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>状态</th>
+                  <th>规则名称</th>
+                  <th>检测类型</th>
+                  <th>级别</th>
+                  <th>作用范围</th>
+                  <th>阈值 / 持续 / 冷却</th>
+                  <th>飞书推送</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="rulesTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. 静默配置 -->
+      <section id="view-silences" class="view" hidden>
+        <div class="panel">
+          <div class="panel-header">
+            <h2>告警静默规则</h2>
+            <div class="toolbar">
+              <button id="btnNewSilence">+ 新建静默</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>状态</th>
+                  <th>名称</th>
+                  <th>匹配范围（环境 / NS / 资源 / 级别）</th>
+                  <th>生效时间窗</th>
+                  <th>原因</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="silencesTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 告警历史与通知记录 -->
+      <section id="view-history" class="view" hidden>
+        <div class="sub-tabs" id="historyTabs">
+          <button class="secondary active" data-tab="events">告警状态流转记录</button>
+          <button class="secondary" data-tab="outbox">飞书通知投递队列 (Outbox)</button>
+        </div>
+
+        <div class="panel" id="historyEventsPanel">
+          <div class="panel-header">
+            <h2>告警历史记录</h2>
+            <div class="toolbar">
+              <select id="filterHistoryType">
+                <option value="all">全部事件</option>
+                <option value="fired">触发 (fired)</option>
+                <option value="resolved">恢复 (resolved)</option>
+                <option value="acknowledged">确认 (acknowledged)</option>
+                <option value="notified">已通知 (notified)</option>
+                <option value="test">通道测试 (test)</option>
+              </select>
+              <button class="secondary" id="btnExportHistory">导出 JSON</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>事件类型</th>
+                  <th>级别</th>
+                  <th>环境</th>
+                  <th>资源</th>
+                  <th>详情</th>
+                </tr>
+              </thead>
+              <tbody id="historyTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel" id="historyOutboxPanel" hidden>
+          <div class="panel-header">
+            <h2>飞书通知投递状态</h2>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>创建时间</th>
+                  <th>投递状态</th>
+                  <th>类型</th>
+                  <th>环境</th>
+                  <th>目标资源</th>
+                  <th>尝试次数 / 错误</th>
+                  <th>消息摘要</th>
+                </tr>
+              </thead>
+              <tbody id="outboxTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. 环境概览 -->
+      <section id="view-overview" class="view" hidden>
+        <div class="kpi-grid" id="overviewKpis"></div>
+        <div class="panel">
+          <div class="panel-header">
+            <h2>已接入环境</h2>
+            <div class="toolbar">
+              <button id="btnImportKubeconfig">📄 导入 Kubeconfig</button>
+              <button id="btnNewEnv" class="secondary">+ 高级接入</button>
+            </div>
+          </div>
+          <form id="quickEnvForm" class="quick-add-bar">
+            <span class="quick-add-title">⚡ 快速添加环境</span>
+            <input type="text" name="id" required pattern="[a-z0-9][a-z0-9-]*" placeholder="环境标识，如 prod-bj" title="小写字母、数字、连字符">
+            <input type="text" name="name" placeholder="显示名称（选填，默认同标识）">
+            <select name="preset" aria-label="自愈预设">
+              <option value="monitor">仅监测告警（默认关闭自愈）</option>
+              <option value="standard">标准生产（开启自愈 · application）</option>
+              <option value="full">全业务自愈（application, spf）</option>
+            </select>
+            <button type="submit">⚡ 快速创建</button>
+          </form>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>环境</th>
+                  <th>在线状态</th>
+                  <th>Pod / PVC / Warning</th>
+                  <th>自愈状态</th>
+                  <th>策略版本</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="envsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. 工作负载与存储 -->
+      <section id="view-workloads" class="view" hidden>
+        <div class="panel">
+          <div class="panel-header">
+            <h2>异常 / 重启过的 Pod</h2>
+            <span class="muted" id="workloadEnvHint"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>命名空间</th>
+                  <th>Pod 名称</th>
+                  <th>Phase</th>
+                  <th>Ready</th>
+                  <th>重启次数</th>
+                  <th>自愈授权 (opt-in)</th>
+                </tr>
+              </thead>
+              <tbody id="podsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header"><h2>K8s Warning 事件</h2></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>命名空间</th><th>原因</th><th>对象</th><th>消息</th></tr>
+              </thead>
+              <tbody id="warningsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header"><h2>PVC 存储容量</h2></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>命名空间</th><th>PVC</th><th>StorageClass</th><th>申请容量</th><th>使用率</th><th>支持扩容</th></tr>
+              </thead>
+              <tbody id="volumesTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header"><h2>节点与数据盘容量</h2></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>节点</th><th>挂载点</th><th>类型</th><th>已用 / 总容量</th><th>磁盘使用率</th><th>Inode</th></tr>
+              </thead>
+              <tbody id="nodeDisksTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. AI 决策与运维助手 -->
+      <section id="view-ai" class="view" hidden>
+        <div class="panel">
+          <div class="panel-header">
+            <h2>AI 运维问答</h2>
+            <span class="muted" id="aiModelInfo"></span>
+          </div>
+          <div class="answer-box" id="aiAnswer">输入关于当前集群的故障、告警或策略问题，助手将结合实时采集证据、活跃告警和长期记忆进行回答。</div>
+          <form id="aiAskForm" style="display:flex;gap:8px;">
+            <input type="text" id="aiQuestion" style="flex:1;" placeholder="例如：当前哪些 Pod 发生过重启？有哪些活跃告警需要优先处理？" required>
+            <button type="submit">提问</button>
+          </form>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header"><h2>AI 执行审批决策</h2></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>时间</th><th>环境</th><th>状态</th><th>模型 / 置信度</th><th>判断依据</th></tr>
+              </thead>
+              <tbody id="decisionsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>长期运维记忆</h2>
+            <div class="toolbar">
+              <input type="search" id="memorySearch" placeholder="检索记忆关键词…">
+              <button class="secondary" id="btnSearchMemory">检索</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>时间</th><th>类型</th><th>结果</th><th>摘要</th><th>操作</th></tr>
+              </thead>
+              <tbody id="memoriesTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. 自愈策略与审计 -->
+      <section id="view-remediation" class="view" hidden>
+        <div class="panel">
+          <div class="panel-header">
+            <h2>自动处置策略（当前选中环境）</h2>
+            <span class="muted" id="memoryGitopsInfo"></span>
+          </div>
+          <form id="policyForm" class="form-grid">
+            <div class="field full">
+              <label>授权命名空间（逗号分隔，须在安装范围以内）</label>
+              <input type="text" name="namespaces" required>
+            </div>
+            <div class="field"><label>Pod 观察期（秒）</label><input type="number" name="pod_grace_seconds" min="30" max="3600"></div>
+            <div class="field"><label>冷却期（秒）</label><input type="number" name="cooldown_seconds" min="60" max="86400"></div>
+            <div class="field"><label>单日最大动作次数</label><input type="number" name="max_actions_per_day" min="1" max="50"></div>
+            <div class="field"><label>PVC 扩容阈值 (%)</label><input type="number" name="pvc_threshold_percent" min="50" max="99"></div>
+            <div class="field"><label>PVC 上限 (GiB)</label><input type="number" name="pvc_max_gib" min="1" max="16384"></div>
+            <div class="field full" style="display:flex;gap:18px;flex-wrap:wrap;">
+              <label class="check-row"><input type="checkbox" name="enabled"> 启用自动处置</label>
+              <label class="check-row"><input type="checkbox" name="pod_restart"> 允许异常 Pod 重建</label>
+              <label class="check-row"><input type="checkbox" name="memory_resize"> 允许持续 OOM 内存调整</label>
+              <label class="check-row"><input type="checkbox" name="pvc_expand"> 允许 PVC 扩容</label>
+              <label class="check-row"><input type="checkbox" name="demo_cleanup"> 允许沙箱缓存清理</label>
+            </div>
+            <div class="field full">
+              <button type="submit">保存自愈策略</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>执行审计与恢复验证</h2>
+            <button class="secondary" id="btnExportAudit">导出审计 JSON</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>时间</th><th>环境</th><th>动作</th><th>目标</th><th>状态</th><th>详情</th></tr>
+              </thead>
+              <tbody id="auditTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Dialog: Alert Rule Editor -->
+<dialog id="ruleDialog">
+  <h3 id="ruleDialogTitle">新建告警规则</h3>
+  <form id="ruleForm" class="form-grid">
+    <input type="hidden" name="id">
+    <div class="field full"><label>规则名称</label><input type="text" name="name" required placeholder="例如：核心业务 Pod 重启告警"></div>
+    <div class="field">
+      <label>检测指标类型</label>
+      <select name="metric_type">
+        <option value="pod_not_ready">Pod 未就绪 (pod_not_ready)</option>
+        <option value="pod_restarts">Pod 15分钟新增重启 (pod_restarts)</option>
+        <option value="pvc_usage">PVC 容量使用率 % (pvc_usage)</option>
+        <option value="node_disk_usage">节点系统盘/数据盘使用率 % (node_disk_usage)</option>
+        <option value="node_condition">节点状态异常 (node_condition)</option>
+        <option value="collector_error">Agent 采集通道报错 (collector_error)</option>
+        <option value="warning_event">K8s Warning 事件数 (warning_event)</option>
+        <option value="agent_offline">Agent 心跳超时秒数 (agent_offline)</option>
+        <option value="oom_memory">持续 OOM 内存风险 (oom_memory)</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>告警级别</label>
+      <select name="severity">
+        <option value="critical">严重 (critical)</option>
+        <option value="warning" selected>警告 (warning)</option>
+        <option value="info">提示 (info)</option>
+      </select>
+    </div>
+    <div class="field"><label>环境范围（* 表示全部）</label><input type="text" name="env_scope" value="*"></div>
+    <div class="field"><label>命名空间匹配（* 或逗号/通配符）</label><input type="text" name="namespace_pattern" value="*"></div>
+    <div class="field"><label>触发阈值</label><input type="number" name="threshold" value="1" min="0" step="1"></div>
+    <div class="field"><label>持续观察秒数 (for)</label><input type="number" name="duration_seconds" value="0" min="0"></div>
+    <div class="field"><label>重复通知冷却秒数 (0=仅首报)</label><input type="number" name="cooldown_seconds" value="1800" min="0"></div>
+    <div class="field full"><label>规则说明</label><textarea name="description" rows="2"></textarea></div>
+    <div class="field full" style="display:flex;gap:18px;">
+      <label class="check-row"><input type="checkbox" name="enabled" checked> 启用规则</label>
+      <label class="check-row"><input type="checkbox" name="notify_feishu" checked> 推送飞书告警</label>
+    </div>
+    <div class="field full dialog-actions">
+      <button type="button" class="secondary" onclick="document.getElementById('ruleDialog').close()">取消</button>
+      <button type="submit">保存规则</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Dialog: Silence Editor -->
+<dialog id="silenceDialog">
+  <h3>创建告警静默</h3>
+  <form id="silenceForm" class="form-grid">
+    <div class="field full"><label>静默名称</label><input type="text" name="name" required placeholder="例如：发版维护窗口静默"></div>
+    <div class="field"><label>环境（* 表示全部）</label><input type="text" name="env_scope" value="*"></div>
+    <div class="field"><label>命名空间（* 或通配符）</label><input type="text" name="namespace_pattern" value="*"></div>
+    <div class="field"><label>资源匹配（* 或关键词/通配符）</label><input type="text" name="resource_pattern" value="*"></div>
+    <div class="field">
+      <label>告警级别</label>
+      <select name="severity">
+        <option value="*">全部级别 (*)</option>
+        <option value="critical">仅严重 (critical)</option>
+        <option value="warning">仅警告 (warning)</option>
+        <option value="info">仅提示 (info)</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>静默时长</label>
+      <select name="duration_minutes">
+        <option value="30">30 分钟</option>
+        <option value="60" selected>1 小时</option>
+        <option value="120">2 小时</option>
+        <option value="480">8 小时</option>
+        <option value="1440">24 小时</option>
+        <option value="10080">7 天</option>
+      </select>
+    </div>
+    <div class="field full"><label>静默原因</label><textarea name="reason" rows="2" placeholder="说明静默背景，便于团队审计"></textarea></div>
+    <div class="field full dialog-actions">
+      <button type="button" class="secondary" onclick="document.getElementById('silenceDialog').close()">取消</button>
+      <button type="submit">立即生效</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Dialog: Alert Detail -->
+<dialog id="alertDetailDialog">
+  <h3 id="alertDetailTitle">告警详情</h3>
+  <pre class="detail-pre" id="alertDetailBody"></pre>
+  <div class="dialog-actions">
+    <button type="button" class="secondary" onclick="document.getElementById('alertDetailDialog').close()">关闭</button>
+  </div>
+</dialog>
+
+<!-- Dialog: New Environment -->
+<dialog id="envDialog">
+  <h3>接入新私有化环境</h3>
+  <form id="envForm" class="form-grid">
+    <div class="field"><label>环境标识 (id)</label><input type="text" name="id" required pattern="[a-z0-9][a-z0-9-]*" placeholder="customer-a-prod"></div>
+    <div class="field"><label>显示名称</label><input type="text" name="name" required placeholder="客户 A · 生产"></div>
+    <div class="field full"><label>采集命名空间（逗号分隔）</label><input type="text" name="observe" value="application,spf,monitoring,infrastructure" required></div>
+    <div class="field full"><label>自动处置命名空间（留空则只读）</label><input type="text" name="auto" placeholder="留空仅监测与告警"></div>
+    <div class="field"><label>Agent 镜像</label><input type="text" name="image" value="registry.example.com/infra/obserai-agent:v0.2.0" required></div>
+    <div class="field"><label>Prometheus 地址</label><input type="text" name="prometheus" value="http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090" required></div>
+    <div class="field full" style="display:flex;gap:18px;flex-wrap:wrap;">
+      <label class="check-row"><input type="checkbox" name="enabled"> 创建后启用自动处置</label>
+      <label class="check-row"><input type="checkbox" name="allow_pvc_expand"> 允许 PVC 自动扩容</label>
+    </div>
+    <div class="field full dialog-actions">
+      <button type="button" class="secondary" onclick="document.getElementById('envDialog').close()">取消</button>
+      <button type="submit">创建环境</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Dialog: Environment Created Quick Deploy -->
+<dialog id="envCreatedDialog" class="wide">
+  <h3>✅ 环境接入部署指引</h3>
+  <p class="muted" id="envCreatedDesc" style="margin:0 0 12px;"></p>
+  <div class="field">
+    <label>方式 1（推荐）：在目标集群直接执行一行命令（30 分钟内有效，免下载文件）</label>
+    <div class="deploy-cmd-box">
+      <code id="envCreatedOneLine"></code>
+      <button type="button" class="sm" id="btnCopyOneLine">复制命令</button>
+    </div>
+  </div>
+  <div class="field" style="margin-top:14px;">
+    <label>方式 2（离线/私有化）：下载安装清单后本地 apply</label>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;">
+      <a id="envCreatedDownload" class="btn secondary sm" href="#">下载安装清单</a>
+      <code id="envCreatedCmd" class="muted"></code>
+      <button type="button" class="secondary sm" id="btnCopyDeployCmd">复制 apply</button>
+    </div>
+  </div>
+  <div class="dialog-actions">
+    <button type="button" class="secondary" onclick="document.getElementById('envCreatedDialog').close()">完成</button>
+  </div>
+</dialog>
+
+<!-- Dialog: Kite-style Kubeconfig Import -->
+<dialog id="kubeImportDialog" class="wide">
+  <h3>📄 导入 Kubeconfig 快速添加集群</h3>
+  <p class="muted" style="margin:0 0 12px;">参考 Kite 多集群导入方式：拖拽或粘贴 <code>~/.kube/config</code>，自动识别集群 Context 并一键接入（支持批量导入与直连部署 Agent）。</p>
+
+  <div id="kcDropzone" class="dropzone">
+    <div class="dropzone-title">拖拽 kubeconfig 文件到此处，或点击选择本地文件</div>
+    <div class="dropzone-sub">支持 YAML / JSON 格式（最大 512KB），自动解析 clusters & contexts</div>
+    <input type="file" id="kcFileInput" hidden>
+  </div>
+
+  <div class="field" style="margin-top:10px;">
+    <label>或直接粘贴 Kubeconfig 内容</label>
+    <textarea id="kcTextInput" rows="5" placeholder="apiVersion: v1&#10;kind: Config&#10;clusters: ..."></textarea>
+  </div>
+
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;flex-wrap:wrap;">
+    <button type="button" class="secondary sm" id="btnParseKubeconfig">解析 Kubeconfig</button>
+    <span class="muted" id="kcParseStatus">等待输入 kubeconfig…</span>
+  </div>
+
+  <div id="kcContextsSection" hidden style="margin-top:14px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+      <strong style="font-size:13px;">识别到的集群（勾选需要导入的 Context）</strong>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <select id="kcPresetSelect" aria-label="自愈预设">
+          <option value="monitor">仅监测告警（默认关闭自愈）</option>
+          <option value="standard">标准生产（开启自愈 · application）</option>
+          <option value="full">全业务自愈（application, spf）</option>
+        </select>
+      </div>
+    </div>
+    <div id="kcContextsList" class="kc-ctx-list"></div>
+    <label class="check-row" style="margin-top:8px;">
+      <input type="checkbox" id="kcAutoDeploy" checked>
+      尝试通过 Kubeconfig 直连集群自动部署 Agent（若在内网不可达，将自动生成一行安装命令）
+    </label>
+  </div>
+
+  <div id="kcResultsSection" hidden style="margin-top:14px;">
+    <strong style="font-size:13px;">导入结果</strong>
+    <div id="kcResultsList"></div>
+  </div>
+
+  <div class="kc-security-note">🔒 安全说明：Kubeconfig 仅用于本次导入解析与一次性部署 Agent，不会被持久化存储到服务器数据库。</div>
+
+  <div class="dialog-actions">
+    <button type="button" class="secondary" onclick="document.getElementById('kubeImportDialog').close()">关闭</button>
+    <button type="button" id="btnRunKubeImport" disabled>一键导入选中集群</button>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" role="status"></div>
+<script src="/static/app.js?v=20261228"></script>
+</body>
+</html>
