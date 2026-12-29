@@ -104,7 +104,7 @@ func main() {
 	col := collector.NewK8sCollector(clientset, envID, ceiling, promURL)
 	col.Start(ctx)
 
-	runner := hub.NewRunner(col, hubClient, ceiling, statePath, *interval)
+	runner := hub.NewRunner(clientset, envID, col, hubClient, ceiling, statePath, *interval)
 	runner.Run(ctx)
 }
 

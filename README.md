@@ -50,6 +50,10 @@ flowchart LR
 - **发版后隐性日志报错突增检测（Post-Deploy Log Error Spike）**：
   - 解决「发版后 Pod 仍处于 `Running 1/1`（0 重启、探针全绿）但业务报错/5xx 激增」的传统监控盲区。
   - 仅针对 30 分钟内刚发版的新版本 Running Pod 抽样扫描近 60 秒增量日志，自动过滤 `errors: 0` / `err=nil` 误报、对报错签名聚类，触发 `PostDeployLogErrorSpike` 后直通 LLM 根因诊断与飞书回滚建议。
+- **受控自愈执行器（Bounded Remediation Executor）**：
+  - Go Agent 已内置与 Hub `v0.2.0` 完全对齐的 `evict-pod`（基于 `policy/v1 Eviction` + UID 前置条件 + 实时 APIServer 二次校验）与 `expand-pvc`（RFC 6902 原子 JSON Patch 乐观锁防并发覆盖）。
+  - 严格执行 **AI 决策门控**（`confidence >= 0.85` + SHA-256 提案签名绑定 + 有效期校验）、**Write-Ahead 状态预留**（重启不重复执行）、**新副本/扩容后真实观测恢复验证**及 **24 小时失败熔断**。
+  - `hub/installer.py` 已内置 Informer `watch` + 只读 ArgoCD `applications` RBAC，配置 `obserai-agent-go` 镜像或 `agent_runtime: go` 即可一键生成原生 Go Agent 清单。
 - **纵深安全边界**：
   - 集群侧 `local-policy.json` 定义不可越权的本地安全天花板，Hub 下发策略与本地策略取交集（Effective Policy）。
   - 所有上报日志与错误自动脱敏 `password` / `token` / `Authorization: Bearer` / `api_key`。

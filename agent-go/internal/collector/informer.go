@@ -22,6 +22,7 @@ import (
 
 	"obserai-agent-go/internal/protocol"
 	"obserai-agent-go/internal/redact"
+	"obserai-agent-go/internal/remediate"
 )
 
 type nsInformers struct {
@@ -115,7 +116,7 @@ func (c *K8sCollector) Start(ctx context.Context) {
 }
 
 // Collect builds a full ObserAI v0.2.0 Report directly from in-memory Informer caches + disk metrics.
-func (c *K8sCollector) Collect(ctx context.Context, pendingActions, policyRevision int) (*protocol.Report, map[string]*corev1.Pod) {
+func (c *K8sCollector) Collect(ctx context.Context, pendingActions, policyRevision int) (*protocol.Report, *remediate.Snapshot) {
 	var (
 		errorsList []protocol.CollectorError
 		summaries  []protocol.PodSummary
@@ -126,11 +127,17 @@ func (c *K8sCollector) Collect(ctx context.Context, pendingActions, policyRevisi
 		nodesOut   []protocol.NodeSummary
 		scOut      []protocol.StorageClassInfo
 	)
-	podByUID := make(map[string]*corev1.Pod)
+	snap := &remediate.Snapshot{
+		PodsByUID:      make(map[string]*corev1.Pod),
+		PVCsByUID:      make(map[string]*corev1.PersistentVolumeClaim),
+		Deployments:    make(map[string]*appsv1.Deployment),
+		ReplicaSets:    make(map[string]*appsv1.ReplicaSet),
+		StorageClasses: make(map[string]*storagev1.StorageClass),
+	}
 	ipToNode := make(map[string]string)
 
 	// 1. StorageClasses from cache
-	scMap := make(map[string]*storagev1.StorageClass)
+	scMap := snap.StorageClasses
 	if scList, err := c.scs.List(labels.Everything()); err != nil {
 		errorsList = append(errorsList, protocol.CollectorError{Source: "storageclasses", Error: redact.Text(err.Error())})
 	} else {
@@ -246,12 +253,14 @@ func (c *K8sCollector) Collect(ctx context.Context, pendingActions, policyRevisi
 		if rsList, err := ni.rs.ReplicaSets(ns).List(labels.Everything()); err == nil {
 			for _, r := range rsList {
 				rsMap[r.Name] = r
+				snap.ReplicaSets[ns+"/"+r.Name] = r
 			}
 		}
 		depMap := make(map[string]*appsv1.Deployment)
 		if dList, err := ni.deploys.Deployments(ns).List(labels.Everything()); err == nil {
 			for _, d := range dList {
 				depMap[d.Name] = d
+				snap.Deployments[ns+"/"+d.Name] = d
 			}
 		}
 		depChanges := buildDeploymentChanges(ns, depMap, rsMap, argoApps, now)
@@ -268,7 +277,8 @@ func (c *K8sCollector) Collect(ctx context.Context, pendingActions, policyRevisi
 				if pod.DeletionTimestamp != nil {
 					continue
 				}
-				podByUID[string(pod.UID)] = pod
+				snap.Pods = append(snap.Pods, pod)
+				snap.PodsByUID[string(pod.UID)] = pod
 				sum := summarizePod(pod)
 				sum.OptIn = c.isAuthorized(pod, rsMap, depMap)
 				summaries = append(summaries, sum)
@@ -353,6 +363,7 @@ func (c *K8sCollector) Collect(ctx context.Context, pendingActions, policyRevisi
 		// PVCs
 		if pvcList, err := ni.pvcs.PersistentVolumeClaims(ns).List(labels.Everything()); err == nil {
 			for _, pvc := range pvcList {
+				snap.PVCsByUID[string(pvc.UID)] = pvc
 				scName := ""
 				if pvc.Spec.StorageClassName != nil {
 					scName = *pvc.Spec.StorageClassName
@@ -402,6 +413,11 @@ func (c *K8sCollector) Collect(ctx context.Context, pendingActions, policyRevisi
 							OptIn:     item.OptIn,
 							Reason:    "PVC容量接近上限",
 							Percent:   &pCopy,
+							Metric: &protocol.MetricSummary{
+								Used:     m.used,
+								Capacity: m.capacity,
+								Age:      m.age,
+							},
 						})
 					}
 				}
@@ -535,7 +551,7 @@ func (c *K8sCollector) Collect(ctx context.Context, pendingActions, policyRevisi
 		Audit:     []protocol.AuditEvent{},
 		Acks:      []protocol.CommandAck{},
 	}
-	return report, podByUID
+	return report, snap
 }
 
 func summarizeNode(n *corev1.Node) protocol.NodeSummary {

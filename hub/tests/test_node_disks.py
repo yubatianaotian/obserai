@@ -129,7 +129,7 @@ class NodeDiskAndCollectorTests(unittest.TestCase):
         cr = next(i for i in items if i["kind"] == "ClusterRole")
         node_rules = [r for r in cr["rules"] if "nodes" in r["resources"]]
         self.assertEqual(len(node_rules), 1)
-        self.assertEqual(set(node_rules[0]["verbs"]), {"get", "list"})
+        self.assertEqual(set(node_rules[0]["verbs"]), {"get", "list", "watch"})
 
     def test_local_path_pvc_alert_is_skipped(self):
         now = 1700000000.0

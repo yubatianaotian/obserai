@@ -169,6 +169,12 @@ type CollectorError struct {
 	Error  string `json:"error"`
 }
 
+type MetricSummary struct {
+	Used     float64 `json:"used"`
+	Capacity float64 `json:"capacity"`
+	Age      float64 `json:"age"`
+}
+
 type Incident struct {
 	Kind         string          `json:"kind"`
 	Namespace    string          `json:"namespace"`
@@ -181,6 +187,7 @@ type Incident struct {
 	Reason       string          `json:"reason"`
 	Percent      *float64        `json:"percent,omitempty"`
 	InodePercent *float64        `json:"inode_percent,omitempty"`
+	Metric       *MetricSummary  `json:"metric,omitempty"`
 	Diagnostics  *PodDiagnostics `json:"diagnostics,omitempty"`
 	Node         *NodeSummary    `json:"node,omitempty"`
 	Disk         *NodeDisk       `json:"disk,omitempty"`
@@ -248,16 +255,25 @@ type Report struct {
 	Acks             []CommandAck     `json:"acks"`
 }
 
+type AIDecision struct {
+	ID         string  `json:"id"`
+	Status     string  `json:"status"`
+	Reason     string  `json:"reason"`
+	Model      string  `json:"model"`
+	Confidence float64 `json:"confidence"`
+	Expires    float64 `json:"expires"`
+}
+
 // HubResponseMessage is the verified message inside Hub's signed envelope.
 type HubResponseMessage struct {
-	IssuedAt            float64           `json:"issued_at"`
-	ExpiresAt           float64           `json:"expires_at"`
-	Environment         string            `json:"environment"`
-	Revision            int               `json:"revision"`
-	Policy              Policy            `json:"policy"`
-	Commands            []HubCommand      `json:"commands"`
-	AIExecutionRequired bool              `json:"ai_execution_required"`
-	Decisions           map[string]any    `json:"decisions"`
+	IssuedAt            float64               `json:"issued_at"`
+	ExpiresAt           float64               `json:"expires_at"`
+	Environment         string                `json:"environment"`
+	Revision            int                   `json:"revision"`
+	Policy              Policy                `json:"policy"`
+	Commands            []HubCommand          `json:"commands"`
+	AIExecutionRequired bool                  `json:"ai_execution_required"`
+	Decisions           map[string]AIDecision `json:"decisions"`
 }
 
 type HubCommand struct {
