@@ -446,12 +446,14 @@ function renderWorkloads() {
     <tr>
       <td>${esc(p.namespace)}</td>
       <td><code>${esc(p.name)}</code></td>
+      <td>${esc(p.resources ? p.resources.node_name || '未调度' : '—')}</td>
+      <td>${p.resources ? (p.resources.pvc_claims || []).map(esc).join('、') || '无直接引用' : '—'}</td>
       <td>${esc(p.phase)}</td>
       <td><span class="badge ${p.ready ? 'ok' : 'critical'}">${p.ready ? 'Ready' : 'NotReady'}</span></td>
       <td><strong>${p.restarts || 0}</strong></td>
       <td><span class="badge ${p.opt_in ? 'info' : 'muted'}">${p.opt_in ? '已授权' : '只读'}</span></td>
     </tr>
-  `).join('') : '<tr><td colspan="6" class="empty-row">当前环境所有 Pod 均健康且无重启记录</td></tr>';
+  `).join('') : '<tr><td colspan="8" class="empty-row">当前环境所有 Pod 均健康且无重启记录</td></tr>';
 
   const warnings = env.payload?.warning_events || [];
   $('#warningsTableBody').innerHTML = warnings.length ? warnings.slice(0, 80).map((w) => `

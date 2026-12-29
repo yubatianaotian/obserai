@@ -4,6 +4,8 @@
 
 ## 系统架构
 
+[Go Agent 采集能力、上报限制与 LangChain 工具清单](docs/agent-go-capabilities.md)
+
 ```mermaid
 flowchart LR
     subgraph Cluster["Kubernetes 生产集群（Edge）"]
@@ -43,6 +45,7 @@ flowchart LR
   - 优先采集 `node-exporter` 数据盘容量与 Inode 使用率（PromQL 无反斜杠，兼容 Prometheus v2/v3）；未部署 Prometheus 时自动降级至零侵入 Kubelet `/stats/summary` 接口。
   - 自动过滤 `local-path` / `hostpath` 共享盘的重复 PVC 告警，避免告警风暴。
   - 自动统计节点 `nvidia.com/gpu` 容量，并支持可选检测 `DCGM_FI_DEV_XID_ERRORS > 0` GPU 硬件故障。
+- **Pod 资源关联诊断**：Go Agent 从 Pod spec 上报节点名和直接引用的 PVC。Hub 自动关联同次上报的节点压力、磁盘空间与 Inode、卷状态和用量。支持通过匹配 Pod UID 的挂载失败事件触发无日志诊断。升级 Hub 和 Go Agent 后生效，无需新增 RBAC 或启用工具调用。
 - **变更关联诊断（Change Correlation）**：
   - 直接从 Informer 内存缓存追踪 `Pod → ReplicaSet → Deployment` 版本演进，自动计算容器镜像 Diff（如 `v1.2 → v1.3`）、`env`/`resources`/`command` 改动、`change-cause` 与精准回滚命令（`kubectl rollout undo --to-revision=...`）。
   - 自动关联集群内 ArgoCD `Application` 同步记录（commit 前后对比、同步时间、操作人）。
@@ -88,7 +91,19 @@ docker build -t obserai-agent-go:v0.2.0 .
 ### 2. Hub 控制台单元测试与运行
 ```bash
 cd hub
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 
 # 运行全部单元测试（告警引擎、节点磁盘、变更关联、日志突增、通知 Outbox、策略边界等）
 python3 -m unittest discover -s tests -v
 ```
+
+### 3. LangChain 根因诊断与长期记忆
+
+Hub 使用 Python 3.11+ 和支持 FTS5 的 SQLite。配置 `LLM_BASE_URL`（不含 `/chat/completions`）、`LLM_API_KEY` 和可选的 `LLM_MODEL`（默认 `glm-4-flash`）即可启用异步诊断。更新依赖后重启 Hub。
+
+- 默认由 Hub 根据命名空间、工作负载和故障原因检索同环境的历史故障，再由 LangChain 单次调用模型。每次最多附加 5 条案例，合计约 6000 字符。相关日志及检索结果会发送至配置的模型服务。
+- 模型支持 OpenAI 工具调用时，可设 `DIAG_MEMORY_TOOL=1`，由模型按需调用只读工具 `search_incidents`，取代默认预检索。每次诊断最多调用一次工具、两次模型，每次请求超时设为 45 秒。超限或输出校验失败时，诊断标记为 error。取消该变量并重启可恢复默认模式。
+- 两种模式均使用 Pydantic 校验诊断 JSON。诊断 Agent 没有集群写入工具。运维问答和自愈决策继续使用原有调用路径。
+- 长期记忆保存在 `DB_PATH` 指向的 SQLite 数据库，部署时应持久化其所在目录。Hub 从审计记录一次性回填故障案例，并持续记录执行或验证结果、成功的模型问答。使用 FTS5 和 BM25 按环境检索，问答可引用两类记录，诊断和自愈决策仅引用故障。历史恢复记录只说明当时的结果。

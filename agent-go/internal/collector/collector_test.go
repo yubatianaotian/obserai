@@ -67,6 +67,11 @@ func TestInformerCollectorWithPrometheusAndGPUXid(t *testing.T) {
 	}
 	badPod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "api-crash-1", Namespace: "application", UID: "uid-1"},
+		Spec: corev1.PodSpec{NodeName: gpuNode.Name, Volumes: []corev1.Volume{
+			{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "db"}}},
+			{Name: "also-data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "db"}}},
+			{Name: "cache", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		}},
 		Status: corev1.PodStatus{
 			Phase: corev1.PodRunning,
 			ContainerStatuses: []corev1.ContainerStatus{
@@ -100,6 +105,11 @@ func TestInformerCollectorWithPrometheusAndGPUXid(t *testing.T) {
 	for _, inc := range report.Incidents {
 		if inc.Kind == "Pod" && inc.Reason == "CrashLoopBackOff" {
 			sawPod = true
+			for _, refs := range []*protocol.PodResources{report.Pods[0].Resources, inc.Resources} {
+				if refs == nil || refs.NodeName != gpuNode.Name || len(refs.PVCClaims) != 1 || refs.PVCClaims[0] != "db" {
+					t.Fatalf("unexpected pod resources: %+v", refs)
+				}
+			}
 		}
 		if inc.Kind == "NodeDisk" && inc.Name == "gpu-worker-01:/data" {
 			sawDisk = true
@@ -110,5 +120,25 @@ func TestInformerCollectorWithPrometheusAndGPUXid(t *testing.T) {
 	}
 	if !sawPod || !sawDisk || !sawGPU {
 		t.Fatalf("missing expected incidents (pod=%v disk=%v gpu=%v): %+v", sawPod, sawDisk, sawGPU, report.Incidents)
+	}
+}
+
+func TestPVCIncompleteMetrics(t *testing.T) {
+	prom := NewPromClient("http://prometheus.mock")
+	prom.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query().Get("query")
+		rows := ""
+		if strings.Contains(q, "capacity_bytes") {
+			rows = `{"metric":{"namespace":"app","persistentvolumeclaim":"missing"},"value":[1,"100"]},
+                    {"metric":{"namespace":"app","persistentvolumeclaim":"empty"},"value":[1,"100"]}`
+		} else if !strings.Contains(q, "timestamp") {
+			rows = `{"metric":{"namespace":"app","persistentvolumeclaim":"empty"},"value":[1,"0"]}`
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"status":"success","data":{"result":[` + rows + `]}}`))}, nil
+	}))
+	result, err := prom.QueryPVCMetrics(context.Background(), []string{"app"})
+	sample, ok := result[pvcKey{"app", "empty"}]
+	if err != nil || len(result) != 1 || !ok || sample.used != 0 || sample.age < 120 {
+		t.Fatalf("missing use must not become zero, unknown age must not be fresh: %+v %v", result, err)
 	}
 }

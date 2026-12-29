@@ -5,18 +5,18 @@ const Version = "0.2.0"
 
 // LocalCeiling mirrors /code/local-policy.json mounted into the Agent container.
 type LocalCeiling struct {
-	ObserveNamespaces         []string             `json:"observe_namespaces"`
-	AutoNamespaces            []string             `json:"auto_namespaces"`
-	UIDOnlyNamespaces         []string             `json:"uid_only_namespaces,omitempty"`
-	PodRestart                bool                 `json:"pod_restart"`
-	PVCExpand                 bool                 `json:"pvc_expand"`
-	PVCMaxGiB                 int                  `json:"pvc_max_gib"`
-	MaxActionsPerDay          int                  `json:"max_actions_per_day"`
-	CooldownSeconds           int                  `json:"cooldown_seconds"`
-	Demo                      bool                 `json:"demo"`
-	AutoAuthorizeDeployments  bool                 `json:"auto_authorize_deployments"`
-	DeploymentAllowlist       []DeploymentGrant    `json:"deployment_allowlist,omitempty"`
-	MemoryResize              bool                 `json:"memory_resize,omitempty"`
+	ObserveNamespaces        []string          `json:"observe_namespaces"`
+	AutoNamespaces           []string          `json:"auto_namespaces"`
+	UIDOnlyNamespaces        []string          `json:"uid_only_namespaces,omitempty"`
+	PodRestart               bool              `json:"pod_restart"`
+	PVCExpand                bool              `json:"pvc_expand"`
+	PVCMaxGiB                int               `json:"pvc_max_gib"`
+	MaxActionsPerDay         int               `json:"max_actions_per_day"`
+	CooldownSeconds          int               `json:"cooldown_seconds"`
+	Demo                     bool              `json:"demo"`
+	AutoAuthorizeDeployments bool              `json:"auto_authorize_deployments"`
+	DeploymentAllowlist      []DeploymentGrant `json:"deployment_allowlist,omitempty"`
+	MemoryResize             bool              `json:"memory_resize,omitempty"`
 }
 
 type DeploymentGrant struct {
@@ -41,14 +41,21 @@ type Policy struct {
 	DemoCleanup         bool     `json:"demo_cleanup"`
 }
 
+// PodResources records declared claims, not proof of a successful mount.
+type PodResources struct {
+	NodeName  string   `json:"node_name"`
+	PVCClaims []string `json:"pvc_claims,omitempty"`
+}
+
 type PodSummary struct {
-	Namespace string `json:"namespace"`
-	Name      string `json:"name"`
-	UID       string `json:"uid"`
-	Phase     string `json:"phase"`
-	Ready     bool   `json:"ready"`
-	Restarts  int32  `json:"restarts"`
-	OptIn     bool   `json:"opt_in"`
+	Resources *PodResources `json:"resources,omitempty"`
+	Namespace string        `json:"namespace"`
+	Name      string        `json:"name"`
+	UID       string        `json:"uid"`
+	Phase     string        `json:"phase"`
+	Ready     bool          `json:"ready"`
+	Restarts  int32         `json:"restarts"`
+	OptIn     bool          `json:"opt_in"`
 }
 
 type ImageDiff struct {
@@ -157,11 +164,13 @@ type NodeDisk struct {
 }
 
 type WarningEvent struct {
-	Namespace string `json:"namespace"`
-	Reason    string `json:"reason"`
-	Object    string `json:"object"`
-	Message   string `json:"message"`
-	LastSeen  string `json:"last_seen"`
+	ObjectUID  string `json:"object_uid,omitempty"`
+	ObjectKind string `json:"object_kind,omitempty"`
+	Namespace  string `json:"namespace"`
+	Reason     string `json:"reason"`
+	Object     string `json:"object"`
+	Message    string `json:"message"`
+	LastSeen   string `json:"last_seen"`
 }
 
 type CollectorError struct {
@@ -176,6 +185,7 @@ type MetricSummary struct {
 }
 
 type Incident struct {
+	Resources    *PodResources   `json:"resources,omitempty"`
 	Kind         string          `json:"kind"`
 	Namespace    string          `json:"namespace"`
 	Name         string          `json:"name"`

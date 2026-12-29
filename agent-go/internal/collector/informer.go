@@ -37,16 +37,16 @@ type nsInformers struct {
 
 // K8sCollector maintains in-memory List-Watch Informer caches instead of polling kube-apiserver.
 type K8sCollector struct {
-	client        kubernetes.Interface
-	ceiling       protocol.LocalCeiling
-	envID         string
-	prom          *PromClient
-	promURL       string
-	nsCaches      map[string]*nsInformers
-	clusterFac    informers.SharedInformerFactory
-	nodes         corelisters.NodeLister
-	scs           storagelisters.StorageClassLister
-	synced        bool
+	client         kubernetes.Interface
+	ceiling        protocol.LocalCeiling
+	envID          string
+	prom           *PromClient
+	promURL        string
+	nsCaches       map[string]*nsInformers
+	clusterFac     informers.SharedInformerFactory
+	nodes          corelisters.NodeLister
+	scs            storagelisters.StorageClassLister
+	synced         bool
 	argoCache      []protocol.ArgoCDSyncInfo
 	argoNextFetch  time.Time
 	argoTestApps   []protocol.ArgoCDSyncInfo
@@ -301,6 +301,7 @@ func (c *K8sCollector) Collect(ctx context.Context, pendingActions, policyRevisi
 									chCopy := *ch
 									incidents = append(incidents, protocol.Incident{
 										Kind:      "Pod",
+										Resources: sum.Resources,
 										Namespace: sum.Namespace,
 										Name:      sum.Name,
 										UID:       sum.UID,
@@ -328,6 +329,7 @@ func (c *K8sCollector) Collect(ctx context.Context, pendingActions, policyRevisi
 				restarts := sum.Restarts
 				inc := protocol.Incident{
 					Kind:      "Pod",
+					Resources: sum.Resources,
 					Namespace: sum.Namespace,
 					Name:      sum.Name,
 					UID:       sum.UID,
@@ -432,11 +434,13 @@ func (c *K8sCollector) Collect(ctx context.Context, pendingActions, policyRevisi
 				}
 				ts := eventTimestamp(ev)
 				warnEvents = append(warnEvents, protocol.WarningEvent{
-					Namespace: ns,
-					Reason:    ev.Reason,
-					Object:    ev.InvolvedObject.Name,
-					Message:   redact.Text(ev.Message),
-					LastSeen:  ts,
+					Namespace:  ns,
+					Reason:     ev.Reason,
+					Object:     ev.InvolvedObject.Name,
+					ObjectUID:  string(ev.InvolvedObject.UID),
+					ObjectKind: ev.InvolvedObject.Kind,
+					Message:    redact.Text(ev.Message),
+					LastSeen:   ts,
 				})
 			}
 		}
@@ -599,7 +603,17 @@ func summarizePod(pod *corev1.Pod) protocol.PodSummary {
 			break
 		}
 	}
+	refs := &protocol.PodResources{NodeName: pod.Spec.NodeName}
+	seen := make(map[string]bool)
+	for _, volume := range pod.Spec.Volumes {
+		claim := volume.PersistentVolumeClaim
+		if claim != nil && claim.ClaimName != "" && !seen[claim.ClaimName] {
+			refs.PVCClaims = append(refs.PVCClaims, claim.ClaimName)
+			seen[claim.ClaimName] = true
+		}
+	}
 	return protocol.PodSummary{
+		Resources: refs,
 		Namespace: pod.Namespace,
 		Name:      pod.Name,
 		UID:       string(pod.UID),

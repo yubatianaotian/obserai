@@ -130,10 +130,16 @@ func (p *PromClient) QueryPVCMetrics(ctx context.Context, allowedNS []string) (m
 				continue
 			}
 			k := pvcKey{ns: ns, name: pvc}
-			entry := result[k]
+			// Only the first query (used bytes) establishes a sample.
+			// Capacity or age alone must never manufacture a fresh 0% reading.
+			entry, exists := result[k]
+			if !exists && q.field != "used" {
+				continue
+			}
 			switch q.field {
 			case "used":
 				entry.used = val
+				entry.age = 1e9 // stale until the timestamp query succeeds
 			case "capacity":
 				entry.capacity = val
 			case "age":
