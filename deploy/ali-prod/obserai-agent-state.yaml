@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: obserai-agent-state
+  namespace: obserai-system
+spec:
+  storageClassName: alicloud-disk-topology-alltype
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
