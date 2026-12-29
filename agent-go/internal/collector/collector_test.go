@@ -23,6 +23,12 @@ func TestInformerCollectorWithPrometheusAndGPUXid(t *testing.T) {
 	// In-memory mock Prometheus transport (no TCP sockets needed)
 	mockProm := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		q := r.URL.Query().Get("query")
+		if strings.Contains(q, `\`) {
+			t.Fatalf("PromQL must not contain backslashes (breaks Prometheus v3): %s", q)
+		}
+		if strings.Contains(q, "node_filesystem_") && !strings.Contains(q, "/var/lib/kubelet/(pods|plugins)") {
+			t.Fatalf("PromQL must exclude kubelet pod/plugin sub-mounts: %s", q)
+		}
 		var body string
 		switch {
 		case strings.Contains(q, "node_filesystem_avail_bytes") && !strings.Contains(q, "timestamp"):

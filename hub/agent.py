@@ -97,7 +97,7 @@ class Controller:
     def node_disk_metrics(self, ip_to_node=None):
         base=os.getenv('PROMETHEUS_URL','http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090').rstrip('/')
         ip_map=ip_to_node or {}
-        fs_filter='fstype!~"tmpfs|overlay|squashfs|proc|sysfs|ramfs|devtmpfs|nsfs|autofs|tracefs|cgroup.*|fuse.*",mountpoint!~"/proc(/.*)?|/sys(/.*)?|/dev(/.*)?|/run(/.*)?|/snap(/.*)?|/boot(/.*)?|/etc/(hosts|hostname|resolv.conf)"'
+        fs_filter='fstype!~"tmpfs|overlay|squashfs|proc|sysfs|ramfs|devtmpfs|nsfs|autofs|tracefs|cgroup.*|fuse.*",mountpoint!~"/proc(/.*)?|/sys(/.*)?|/dev(/.*)?|/run(/.*)?|/snap(/.*)?|/boot(/.*)?|/etc/(hosts|hostname|resolv.conf)|/var/lib/kubelet/(pods|plugins)(/.*)?|/var/lib/docker/(overlay2|containers)(/.*)?"'
         queries=[
             ('avail',f'min by(instance,node,nodename,device,mountpoint,fstype) (node_filesystem_avail_bytes{{{fs_filter}}})'),
             ('size',f'max by(instance,node,nodename,device,mountpoint,fstype) (node_filesystem_size_bytes{{{fs_filter}}})'),

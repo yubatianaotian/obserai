@@ -154,7 +154,8 @@ func (p *PromClient) QueryPVCMetrics(ctx context.Context, allowedNS []string) (m
 // QueryNodeDisks queries node-exporter filesystem space and inode usage with PromQL-safe regexes.
 func (p *PromClient) QueryNodeDisks(ctx context.Context, ipToNode map[string]string) ([]protocol.NodeDisk, error) {
 	// Zero backslashes so both Prometheus v2 and v3 parse cleanly.
-	fsFilter := `fstype!~"tmpfs|overlay|squashfs|proc|sysfs|ramfs|devtmpfs|nsfs|autofs|tracefs|cgroup.*|fuse.*",mountpoint!~"/proc(/.*)?|/sys(/.*)?|/dev(/.*)?|/run(/.*)?|/snap(/.*)?|/boot(/.*)?|/etc/(hosts|hostname|resolv.conf)"`
+	// Exclude per-Pod/CSI sub-mounts under /var/lib/kubelet/(pods|plugins) while preserving any host disk mounted at /var/lib/kubelet itself.
+	fsFilter := `fstype!~"tmpfs|overlay|squashfs|proc|sysfs|ramfs|devtmpfs|nsfs|autofs|tracefs|cgroup.*|fuse.*",mountpoint!~"/proc(/.*)?|/sys(/.*)?|/dev(/.*)?|/run(/.*)?|/snap(/.*)?|/boot(/.*)?|/etc/(hosts|hostname|resolv.conf)|/var/lib/kubelet/(pods|plugins)(/.*)?|/var/lib/docker/(overlay2|containers)(/.*)?"`
 	queries := []struct {
 		field string
 		ql    string
