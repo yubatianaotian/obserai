@@ -142,7 +142,7 @@ def environment(row, private=False):
 
 
 def validate_config(value):
-    allowed = {'observe_namespaces', 'auto_namespaces', 'allow_pvc_expand', 'pvc_max_gib', 'prometheus_url', 'agent_image'}
+    allowed = {'observe_namespaces', 'auto_namespaces', 'allow_pvc_expand', 'pvc_max_gib', 'prometheus_url', 'agent_image', 'agent_runtime'}
     if not isinstance(value, dict) or set(value) - allowed:
         raise ValueError('安装配置包含未知字段')
     result = {
@@ -151,7 +151,8 @@ def validate_config(value):
         'allow_pvc_expand': False,
         'pvc_max_gib': 200,
         'prometheus_url': 'http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090',
-        'agent_image': 'registry.example.com/infra/obserai-agent:v0.2.0',
+        'agent_image': 'registry.example.com/infra/obserai-agent-go:v0.2.0',
+        'agent_runtime': 'go',
         **value,
     }
     for key in ('observe_namespaces', 'auto_namespaces'):
@@ -169,6 +170,8 @@ def validate_config(value):
         raise ValueError('Prometheus URL无效')
     if not isinstance(result['agent_image'], str) or not re.fullmatch(r'[a-zA-Z0-9./_:@-]+', result['agent_image']):
         raise ValueError('镜像地址无效')
+    if result.get('agent_runtime', '') not in ('', 'go', 'python'):
+        raise ValueError('Agent 运行时仅支持 go 或 python')
     return result
 
 

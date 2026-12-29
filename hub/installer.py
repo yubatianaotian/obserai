@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from common import validate_policy
 
-IMAGE='registry.example.com/infra/obserai-agent:v0.2.0'
+IMAGE='registry.example.com/infra/obserai-agent-go:v0.2.0'
 
 def render(environment, credentials, source, hub):
     config=environment['config'];policy=validate_policy(environment['policy'])
@@ -36,7 +36,13 @@ def render(environment, credentials, source, hub):
     add('v1','Secret','obserai-credentials','obserai-system',stringData={'AGENT_TOKEN':credentials['token']})
     add('v1','Secret','obserai-console-client','obserai-system',stringData={'client.crt':credentials['cert'],'client.key':credentials['key']})
     image=config.get('agent_image',IMAGE)
-    use_go=str(config.get('agent_runtime','')).lower()=='go' or 'obserai-agent-go' in str(image)
+    runtime=str(config.get('agent_runtime','')).lower().strip()
+    if runtime=='python':
+        use_go=False
+    elif runtime=='go':
+        use_go=True
+    else:
+        use_go='obserai-agent-go' in str(image) or 'obserai-agent:' not in str(image)
     cm_data={'server.crt':credentials['ca'],'local-policy.json':json.dumps(ceiling)}
     if not use_go:
         cm_data.update({'agent.py':(source/'agent.py').read_text(),'common.py':(source/'common.py').read_text(),'memory_gitops.py':(source/'memory_gitops.py').read_text(),'git_ssh.py':(source/'git_ssh.py').read_text()})
