@@ -190,6 +190,11 @@ def message(row, console):
         ])
         if after.get('rollback_cmd'):
             lines.append('⏪ 建议回滚：' + str(after['rollback_cmd']))
+        trace = after.get('investigation_trace') if isinstance(after.get('investigation_trace'), dict) else None
+        if trace and trace.get('matched_runbooks'):
+            rb_titles = [str(r.get('title') or r.get('id')) for r in trace['matched_runbooks'][:2] if isinstance(r, dict)]
+            if rb_titles:
+                lines.append('📚 命中 SOP：' + '；'.join(rb_titles))
         lines.append('🔁 重启评估：' + restart_tip)
         if after.get('log_tail'):
             lines.append('📄 关键日志摘录：\n' + str(after['log_tail'])[:450])

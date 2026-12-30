@@ -1,0 +1,44 @@
+{
+  "runbooks": [
+    {
+      "id": "rb-post-deploy-crash",
+      "title": "发版后 Pod 崩溃（CrashLoopBackOff / 缺配置）标准处置 SOP",
+      "file": "post_deploy_crash.md",
+      "match_reasons": ["CrashLoopBackOff", "Error", "CreateContainerConfigError", "RunContainerError", "ProbeNotReady"],
+      "keywords": ["recent_change", "release", "env", "config", "fatal", "missing", "deployment", "argocd", "rollback"],
+      "triage_categories": ["post_deploy_crash"]
+    },
+    {
+      "id": "rb-silent-log-spike",
+      "title": "发版后 Running 1/1 静默日志报错突增（Silent Regression）SOP",
+      "file": "silent_log_spike.md",
+      "match_reasons": ["PostDeployLogErrorSpike", "LogErrorSpike"],
+      "keywords": ["error_spike", "nullpointer", "500", "exception", "traceback", "silent", "log-spike"],
+      "triage_categories": ["silent_log_regression"]
+    },
+    {
+      "id": "rb-storage-mount-inode",
+      "title": "节点磁盘满 / Inode 耗尽与 PVC FailedMount 排查 SOP",
+      "file": "storage_mount_inode.md",
+      "match_reasons": ["ContainerCreating", "FailedMount", "FailedAttachVolume"],
+      "keywords": ["inode", "no space left", "disk_pressure", "failedmount", "failedattachvolume", "local-path", "pvc"],
+      "triage_categories": ["storage_mount_pressure"]
+    },
+    {
+      "id": "rb-oom-killed",
+      "title": "容器 OOMKilled（退出码 137）内存排查与扩容 SOP",
+      "file": "oom_killed.md",
+      "match_reasons": ["OOMKilled"],
+      "keywords": ["oom", "137", "outofmemory", "memory", "cgroup", "heap", "gc"],
+      "triage_categories": ["oom_memory"]
+    },
+    {
+      "id": "rb-image-pull",
+      "title": "镜像拉取失败（ImagePullBackOff / ErrImagePull）排查 SOP",
+      "file": "image_pull_backoff.md",
+      "match_reasons": ["ImagePullBackOff", "ErrImagePull"],
+      "keywords": ["imagepull", "unauthorized", "manifest unknown", "pull", "registry", "secret", "x509"],
+      "triage_categories": ["image_pull_failure"]
+    }
+  ]
+}

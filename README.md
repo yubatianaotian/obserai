@@ -53,6 +53,11 @@ flowchart LR
 - **发版后隐性日志报错突增检测（Post-Deploy Log Error Spike）**：
   - 解决「发版后 Pod 仍处于 `Running 1/1`（0 重启、探针全绿）但业务报错/5xx 激增」的传统监控盲区。
   - 仅针对 30 分钟内刚发版的新版本 Running Pod 抽样扫描近 60 秒增量日志，自动过滤 `errors: 0` / `err=nil` 误报、对报错签名聚类，触发 `PostDeployLogErrorSpike` 后直通 LLM 根因诊断与飞书回滚建议。
+- **对标 HolmesGPT 的多步故障调查与 Benchmark 评测体系**：
+  - **可插拔只读 YAML Toolset**（`hub/toolsets.yaml` + `hub/toolsets.py`）：将 `k8s_snapshot`、`change_tracker`、`log_analyzer`、`runbook_catalog`、`incident_memory` 抽象为可独立开关、带输出字符预算截断（Context Protection）和执行耗时 Trace 的只读工具集。
+  - **团队 SRE Markdown Runbook 目录**（`hub/runbooks/catalog.json` + `*.md`）：按故障症状、退出码与资源信号自动匹配团队专属排障 SOP（发版崩溃、静默日志突增、Inode/FailedMount、OOMKilled、ImagePullBackOff），并在飞书根因卡片展示命中 SOP。
+  - **显式 LangGraph `StateGraph` 多步调查状态图**（`hub/investigation_graph.py`）：实现 `triage（确定性分诊路由）→ gather_evidence（Toolset 取证）→ synthesize（LLM 综合）→ verify_guardrails（防幻觉质检与回滚命令核验，条件边最多 1 轮 refine 自修正）`。
+  - **自动化 SRE Benchmark 评测套件**（`hub/evals/`）：内置 10 个生产级 K8s 故障评测场景（含过期磁盘反幻觉陷阱、静默日志突增与历史记忆召回），支持离线 CI 回归与 `--live-llm` 真模型打分。
 - **受控自愈执行器（Bounded Remediation Executor）**：
   - Go Agent 已内置与 Hub `v0.2.0` 完全对齐的 `evict-pod`（基于 `policy/v1 Eviction` + UID 前置条件 + 实时 APIServer 二次校验）与 `expand-pvc`（RFC 6902 原子 JSON Patch 乐观锁防并发覆盖）。
   - 严格执行 **AI 决策门控**（`confidence >= 0.85` + SHA-256 提案签名绑定 + 有效期校验）、**Write-Ahead 状态预留**（重启不重复执行）、**新副本/扩容后真实观测恢复验证**及 **24 小时失败熔断**。
@@ -95,8 +100,11 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 
-# 运行全部单元测试（告警引擎、节点磁盘、变更关联、日志突增、通知 Outbox、策略边界等）
+# 运行全部单元测试（告警引擎、节点磁盘、变更关联、日志突增、LangGraph 多步调查、通知 Outbox 等）
 python3 -m unittest discover -s tests -v
+
+# 运行 10 场景 HolmesGPT 风格 SRE 故障调查 Benchmark（离线 CI 模式 / 加 --live-llm 跑真实大模型）
+python3 evals/run_benchmark.py
 ```
 
 ### 3. LangChain 根因诊断与长期记忆

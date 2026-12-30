@@ -1,0 +1,45 @@
+# HolmesGPT-inspired pluggable read-only Toolset catalog for ObserAI Hub.
+# Each toolset enforces environment isolation, output char budgeting (context protection),
+# and read-only guarantees (no cluster writes are exposed to the investigation graph).
+toolsets:
+  k8s_snapshot:
+    enabled: true
+    description: "Read Pod status, Warning events (UID-matched), node conditions/pressure, node disks, and PVC inventory/usage from the latest Agent report."
+    output_budget_chars: 2800
+    tools:
+      - name: get_pod_and_events
+        description: "Inspect crashing/unhealthy Pod state, exit code, termination reason, and UID-matched K8s Warning events."
+      - name: get_node_and_storage
+        description: "Inspect the Pod's scheduled Node pressure conditions, fresh/stale host disk & inode usage, and referenced PVCs."
+
+  change_tracker:
+    enabled: true
+    description: "Correlate Deployment ReplicaSet revision diffs, container image/env/command changes, rollback commands, and ArgoCD sync history."
+    output_budget_chars: 1800
+    tools:
+      - name: get_recent_change
+        description: "Fetch Deployment revision diff, image/config changes, ArgoCD operator/commit, and exact kubectl rollback command."
+
+  log_analyzer:
+    enabled: true
+    description: "Inspect redacted Pod crash logs (--previous/current) and post-deploy 60s silent log error spike signatures."
+    output_budget_chars: 3200
+    tools:
+      - name: get_logs_and_spike
+        description: "Extract tail crash log excerpt and deduplicated post-deploy error spike signatures."
+
+  runbook_catalog:
+    enabled: true
+    description: "Match institutional SRE Markdown runbooks (hub/runbooks/catalog.json) by failure reason, symptoms, and storage/release signals."
+    output_budget_chars: 2400
+    tools:
+      - name: search_runbooks
+        description: "Retrieve step-by-step institutional troubleshooting SOPs matching the current incident."
+
+  incident_memory:
+    enabled: true
+    description: "Query environment-scoped historical verified incidents via SQLite FTS5 (Chinese bigram + BM25)."
+    output_budget_chars: 2400
+    tools:
+      - name: search_historical_incidents
+        description: "Recall verified past incidents (outcome=recovered/failed/blocked) in the same environment."

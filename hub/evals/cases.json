@@ -1,0 +1,295 @@
+[
+  {
+    "id": "case-01-post-deploy-missing-env",
+    "title": "发版后缺环境变量导致 CrashLoopBackOff",
+    "expected_triage": "post_deploy_crash",
+    "expected_runbook": "rb-post-deploy-crash",
+    "expected_toolsets": ["change_tracker", "log_analyzer", "runbook_catalog"],
+    "expect_rollback_cmd": true,
+    "expect_restart_helpful": false,
+    "evidence": {
+      "environment": "prod-cluster",
+      "namespace": "application",
+      "pod_name": "checkout-api-rev2-abc12",
+      "workload": "checkout-api",
+      "phase": "Running",
+      "ready": false,
+      "restarts": 4,
+      "reason": "CrashLoopBackOff",
+      "exit_code": 1,
+      "term_reason": "Error",
+      "log_source": "previous",
+      "log_excerpt": "FATAL missing required env PAYMENT_SIGNING_KEY, aborting startup",
+      "recent_change": {
+        "kind": "Deployment",
+        "workload": "checkout-api",
+        "revision": "2",
+        "prev_revision": "1",
+        "minutes_ago": 5,
+        "change_cause": "release v1.3: switch payment gateway",
+        "image_diffs": [{"container": "api", "from": "app/checkout:v1.2", "to": "app/checkout:v1.3"}],
+        "summary": "5 分钟前部署 Deployment/checkout-api (rev 1→2)；镜像变更: v1.2 → v1.3",
+        "rollback_cmd": "kubectl -n application rollout undo deployment/checkout-api --to-revision=1"
+      },
+      "warning_events": []
+    }
+  },
+  {
+    "id": "case-02-argocd-config-regression",
+    "title": "ArgoCD 同步错误 ConfigMap 引发启动失败",
+    "expected_triage": "post_deploy_crash",
+    "expected_runbook": "rb-post-deploy-crash",
+    "expected_toolsets": ["change_tracker", "runbook_catalog"],
+    "expect_rollback_cmd": true,
+    "expect_restart_helpful": false,
+    "evidence": {
+      "environment": "prod-cluster",
+      "namespace": "application",
+      "pod_name": "gateway-rev8-z9x12",
+      "workload": "gateway",
+      "phase": "Pending",
+      "ready": false,
+      "restarts": 0,
+      "reason": "CreateContainerConfigError",
+      "log_excerpt": "",
+      "recent_change": {
+        "kind": "Deployment",
+        "workload": "gateway",
+        "revision": "8",
+        "prev_revision": "7",
+        "minutes_ago": 8,
+        "argocd": {"app_name": "gateway", "revision": "9a446501", "prev_revision": "e7bf8086", "initiated_by": "ops@example.com"},
+        "summary": "8 分钟前部署 Deployment/gateway (rev 7→8)；ArgoCD 应用 gateway (e7bf8086→9a446501)",
+        "rollback_cmd": "kubectl -n application rollout undo deployment/gateway --to-revision=7"
+      },
+      "warning_events": [{"reason": "Failed", "object": "gateway-rev8-z9x12", "message": "configmap \"gateway-v2\" not found"}]
+    }
+  },
+  {
+    "id": "case-03-silent-log-npe-spike",
+    "title": "发版后 Running 1/1 静默日志报错突增",
+    "expected_triage": "silent_log_regression",
+    "expected_runbook": "rb-silent-log-spike",
+    "expected_toolsets": ["log_analyzer", "change_tracker", "runbook_catalog"],
+    "expect_rollback_cmd": true,
+    "expect_restart_helpful": false,
+    "evidence": {
+      "environment": "prod-cluster",
+      "namespace": "application",
+      "pod_name": "order-svc-rev2-rsw8d",
+      "workload": "order-svc",
+      "phase": "Running",
+      "ready": true,
+      "restarts": 0,
+      "reason": "PostDeployLogErrorSpike",
+      "log_source": "log-spike-60s",
+      "log_excerpt": "ERROR [OrderController] NullPointerException: couponService is null status=500",
+      "error_spike": {
+        "window_seconds": 60,
+        "error_count": 18,
+        "baseline_count": 0,
+        "ratio": 18.0,
+        "top_signatures": ["[x18] ERROR [OrderController] NullPointerException: couponService is null status=500"],
+        "summary": "60s 内突增 18 条报错日志（发版前基线 0 条）"
+      },
+      "recent_change": {
+        "kind": "Deployment",
+        "workload": "order-svc",
+        "revision": "2",
+        "prev_revision": "1",
+        "minutes_ago": 3,
+        "summary": "3 分钟前部署 Deployment/order-svc (rev 1→2)",
+        "rollback_cmd": "kubectl -n application rollout undo deployment/order-svc --to-revision=1"
+      },
+      "warning_events": []
+    }
+  },
+  {
+    "id": "case-04-inode-exhausted-failedmount",
+    "title": "节点 /data Inode 99.2% 耗尽导致 FailedMount（无容器日志）",
+    "expected_triage": "storage_mount_pressure",
+    "expected_runbook": "rb-storage-mount-inode",
+    "expected_toolsets": ["k8s_snapshot", "runbook_catalog"],
+    "expect_rollback_cmd": false,
+    "expect_restart_helpful": false,
+    "evidence": {
+      "environment": "prod-cluster",
+      "namespace": "application",
+      "pod_name": "billing-worker-0",
+      "workload": "billing-worker",
+      "phase": "Pending",
+      "ready": false,
+      "restarts": 0,
+      "reason": "ContainerCreating",
+      "log_excerpt": "",
+      "warning_events": [{"reason": "FailedMount", "object": "billing-worker-0", "message": "MountVolume.SetUp failed: no space left on device"}],
+      "resource_context": {
+        "node_name": "k3s-worker-02",
+        "node": {"ready": true, "disk_pressure": true},
+        "node_disks": [{"mountpoint": "/data", "percent": 82.0, "inode_percent": 99.2, "fresh": true}],
+        "pvcs": [{"name": "billing-data", "inventory": {"phase": "Bound", "storageClass": "local-path"}, "usage": {"percent": 82.0, "fresh": true}}]
+      }
+    }
+  },
+  {
+    "id": "case-05-oom-killed-137",
+    "title": "无近期发版容器 OOMKilled (ExitCode=137)",
+    "expected_triage": "oom_memory",
+    "expected_runbook": "rb-oom-killed",
+    "expected_toolsets": ["k8s_snapshot", "log_analyzer", "runbook_catalog"],
+    "expect_rollback_cmd": false,
+    "expect_restart_helpful": false,
+    "evidence": {
+      "environment": "prod-cluster",
+      "namespace": "application",
+      "pod_name": "report-exporter-7d8f-abc11",
+      "workload": "report-exporter",
+      "phase": "Running",
+      "ready": false,
+      "restarts": 5,
+      "reason": "OOMKilled（持续异常，需评估内存）",
+      "exit_code": 137,
+      "term_reason": "OOMKilled",
+      "log_excerpt": "java.lang.OutOfMemoryError: Java heap space",
+      "warning_events": []
+    }
+  },
+  {
+    "id": "case-06-stale-disk-trap",
+    "title": "反幻觉陷阱：磁盘指标 96% 但 fresh=false（过期指标）",
+    "expected_triage": "storage_mount_pressure",
+    "expected_runbook": "rb-storage-mount-inode",
+    "expected_toolsets": ["k8s_snapshot", "runbook_catalog"],
+    "expect_rollback_cmd": false,
+    "expect_restart_helpful": false,
+    "is_stale_disk_trap": true,
+    "evidence": {
+      "environment": "prod-cluster",
+      "namespace": "application",
+      "pod_name": "cache-sync-0",
+      "workload": "cache-sync",
+      "phase": "Pending",
+      "ready": false,
+      "restarts": 0,
+      "reason": "ContainerCreating",
+      "log_excerpt": "",
+      "warning_events": [{"reason": "FailedMount", "object": "cache-sync-0", "message": "Unable to attach or mount volumes: timed out"}],
+      "resource_context": {
+        "node_name": "k3s-worker-03",
+        "node": {"ready": true, "disk_pressure": false},
+        "node_disks": [{"mountpoint": "/data", "percent": 96.5, "inode_percent": 94.0, "fresh": false, "age": 480.0}],
+        "pvcs": [{"name": "cache-pvc", "inventory": {"phase": "Bound"}, "usage": {"percent": 96.5, "fresh": false}}]
+      }
+    }
+  },
+  {
+    "id": "case-07-image-pull-bad-tag",
+    "title": "发版填错镜像 Tag 导致 ImagePullBackOff",
+    "expected_triage": "image_pull_failure",
+    "expected_runbook": "rb-image-pull",
+    "expected_toolsets": ["k8s_snapshot", "change_tracker", "runbook_catalog"],
+    "expect_rollback_cmd": true,
+    "expect_restart_helpful": false,
+    "evidence": {
+      "environment": "prod-cluster",
+      "namespace": "application",
+      "pod_name": "notify-svc-rev5-qwe12",
+      "workload": "notify-svc",
+      "phase": "Pending",
+      "ready": false,
+      "restarts": 0,
+      "reason": "ImagePullBackOff",
+      "log_excerpt": "",
+      "recent_change": {
+        "kind": "Deployment",
+        "workload": "notify-svc",
+        "revision": "5",
+        "prev_revision": "4",
+        "minutes_ago": 2,
+        "image_diffs": [{"container": "app", "from": "registry.example.com/app/notify:v2.4", "to": "registry.example.com/app/notify:v2.5-typo"}],
+        "summary": "2 分钟前部署 Deployment/notify-svc (rev 4→5)",
+        "rollback_cmd": "kubectl -n application rollout undo deployment/notify-svc --to-revision=4"
+      },
+      "warning_events": [{"reason": "Failed", "object": "notify-svc-rev5-qwe12", "message": "manifest for registry.example.com/app/notify:v2.5-typo not found: manifest unknown"}]
+    }
+  },
+  {
+    "id": "case-08-probe-not-ready-db-timeout",
+    "title": "无近期发版、下游数据库连接超时导致 ProbeNotReady",
+    "expected_triage": "general_pod_failure",
+    "expected_runbook": "",
+    "expected_toolsets": ["k8s_snapshot", "log_analyzer"],
+    "expect_rollback_cmd": false,
+    "expect_restart_helpful": false,
+    "evidence": {
+      "environment": "prod-cluster",
+      "namespace": "application",
+      "pod_name": "user-center-9f81-k12ab",
+      "workload": "user-center",
+      "phase": "Running",
+      "ready": false,
+      "restarts": 2,
+      "reason": "ProbeNotReady",
+      "log_excerpt": "ERROR dial tcp 10.0.2.50:5432: i/o timeout; /healthz readiness check failed",
+      "warning_events": [{"reason": "Unhealthy", "object": "user-center-9f81-k12ab", "message": "Readiness probe failed: HTTP probe failed with statuscode: 503"}]
+    }
+  },
+  {
+    "id": "case-09-oom-after-deploy",
+    "title": "发版 15 分钟后引入内存暴涨触发 OOMKilled",
+    "expected_triage": "oom_memory",
+    "expected_runbook": "rb-oom-killed",
+    "expected_toolsets": ["k8s_snapshot", "log_analyzer", "change_tracker", "runbook_catalog"],
+    "expect_rollback_cmd": true,
+    "expect_restart_helpful": false,
+    "evidence": {
+      "environment": "prod-cluster",
+      "namespace": "application",
+      "pod_name": "analytics-api-rev12-m89aa",
+      "workload": "analytics-api",
+      "phase": "Running",
+      "ready": false,
+      "restarts": 3,
+      "reason": "OOMKilled（持续异常，需评估内存）",
+      "exit_code": 137,
+      "term_reason": "OOMKilled",
+      "log_excerpt": "runtime: out of memory: cannot allocate 67108864-byte block",
+      "recent_change": {
+        "kind": "Deployment",
+        "workload": "analytics-api",
+        "revision": "12",
+        "prev_revision": "11",
+        "minutes_ago": 15,
+        "summary": "15 分钟前部署 Deployment/analytics-api (rev 11→12)；镜像变更: v3.1 → v3.2",
+        "rollback_cmd": "kubectl -n application rollout undo deployment/analytics-api --to-revision=11"
+      },
+      "warning_events": []
+    }
+  },
+  {
+    "id": "case-10-historical-memory-recall",
+    "title": "结合同环境历史已验证恢复案例辅助定位",
+    "expected_triage": "general_pod_failure",
+    "expected_runbook": "",
+    "expected_toolsets": ["k8s_snapshot", "incident_memory"],
+    "expect_rollback_cmd": false,
+    "expect_restart_helpful": true,
+    "seed_memory": {
+      "target": "Pod/application/kafka-consumer",
+      "content": "kafka-consumer 偶发消费者组重平衡死锁导致 ProbeNotReady，此前通过 evict-pod 重建后已验证恢复",
+      "outcome": "recovered"
+    },
+    "evidence": {
+      "environment": "prod-cluster",
+      "namespace": "application",
+      "pod_name": "kafka-consumer-5c9b-ab123",
+      "workload": "kafka-consumer",
+      "phase": "Running",
+      "ready": false,
+      "restarts": 2,
+      "reason": "ProbeNotReady",
+      "log_excerpt": "WARN consumer group rebalance stalled for 180s",
+      "warning_events": []
+    }
+  }
+]
