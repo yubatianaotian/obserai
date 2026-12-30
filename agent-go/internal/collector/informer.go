@@ -325,6 +325,9 @@ func (c *K8sCollector) Collect(ctx context.Context, pendingActions, policyRevisi
 					continue
 				}
 				reason := podFailureReason(pod, sum.Phase)
+				if podInStartupGrace(pod, reason, sum.Restarts, now) {
+					continue
+				}
 				ready := sum.Ready
 				restarts := sum.Restarts
 				inc := protocol.Incident{
@@ -647,17 +650,172 @@ func podFailureReason(pod *corev1.Pod, phase string) string {
 	return "NotReady"
 }
 
-func (c *K8sCollector) fetchPodDiagnostics(ctx context.Context, pod *corev1.Pod) *protocol.PodDiagnostics {
-	var target *corev1.ContainerStatus
-	for i := range pod.Status.ContainerStatuses {
-		if !pod.Status.ContainerStatuses[i].Ready {
-			target = &pod.Status.ContainerStatuses[i]
-			break
+const (
+	minPodStartupGrace = 30 * time.Second
+	maxPodStartupGrace = 300 * time.Second
+)
+
+func probeBudgetSeconds(p *corev1.Probe) int32 {
+	if p == nil {
+		return 0
+	}
+	period := p.PeriodSeconds
+	if period <= 0 {
+		period = 10
+	}
+	threshold := p.FailureThreshold
+	if threshold <= 0 {
+		threshold = 3
+	}
+	return p.InitialDelaySeconds + period*threshold
+}
+
+func podStartupGraceDuration(pod *corev1.Pod) time.Duration {
+	var maxSec int32
+	for _, ctr := range pod.Spec.Containers {
+		sec := probeBudgetSeconds(ctr.StartupProbe) + probeBudgetSeconds(ctr.ReadinessProbe)
+		if sec > maxSec {
+			maxSec = sec
 		}
 	}
-	if target == nil && len(pod.Status.ContainerStatuses) > 0 {
-		target = &pod.Status.ContainerStatuses[0]
+	grace := time.Duration(maxSec) * time.Second
+	if grace < minPodStartupGrace {
+		grace = minPodStartupGrace
 	}
+	if grace > maxPodStartupGrace {
+		grace = maxPodStartupGrace
+	}
+	return grace
+}
+
+// podInStartupGrace returns true when a brand-new Running Pod (restarts == 0) is still
+// inside its normal Kubernetes startupProbe/readinessProbe warm-up window, so rolling
+// restarts and deployments do not trigger transient ProbeNotReady incidents.
+func podInStartupGrace(pod *corev1.Pod, reason string, restarts int32, now time.Time) bool {
+	if reason != "ProbeNotReady" || restarts > 0 {
+		return false
+	}
+	var startTime time.Time
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.LastTerminationState.Terminated != nil || cs.State.Terminated != nil {
+			return false
+		}
+		if cs.State.Waiting != nil && cs.State.Waiting.Reason != "" {
+			return false
+		}
+		if cs.Ready {
+			continue
+		}
+		// Kubelet explicitly marks Started=false while startupProbe has not completed yet.
+		if cs.Started != nil && !*cs.Started {
+			return true
+		}
+		if cs.State.Running != nil && !cs.State.Running.StartedAt.IsZero() {
+			if startTime.IsZero() || cs.State.Running.StartedAt.Time.After(startTime) {
+				startTime = cs.State.Running.StartedAt.Time
+			}
+		}
+	}
+	if startTime.IsZero() && pod.Status.StartTime != nil && !pod.Status.StartTime.IsZero() {
+		startTime = pod.Status.StartTime.Time
+	}
+	if startTime.IsZero() && !pod.CreationTimestamp.IsZero() {
+		startTime = pod.CreationTimestamp.Time
+	}
+	if startTime.IsZero() {
+		return false
+	}
+	elapsed := now.Sub(startTime)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	return elapsed < podStartupGraceDuration(pod)
+}
+
+func isSidecarContainer(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "daprd",
+		"istio-proxy",
+		"istio-init",
+		"envoy",
+		"linkerd-proxy",
+		"vault-agent",
+		"fluent-bit",
+		"fluentd",
+		"filebeat",
+		"logtail",
+		"otel-collector",
+		"jaeger-agent",
+		"cloud-sql-proxy",
+		"sql-proxy",
+		"aws-xray-daemon",
+		"datadog-agent":
+		return true
+	default:
+		return false
+	}
+}
+
+func containerHasErrorState(cs corev1.ContainerStatus) bool {
+	if cs.State.Waiting != nil && cs.State.Waiting.Reason != "" {
+		return true
+	}
+	if cs.State.Terminated != nil && cs.State.Terminated.ExitCode != 0 {
+		return true
+	}
+	if cs.LastTerminationState.Terminated != nil && cs.LastTerminationState.Terminated.ExitCode != 0 {
+		return true
+	}
+	return false
+}
+
+// selectDiagnosticContainer prefers an unready business container over infrastructure
+// sidecars (such as daprd or istio-proxy), falling back to a sidecar only when it is
+// the failing container itself.
+func selectDiagnosticContainer(pod *corev1.Pod) *corev1.ContainerStatus {
+	statuses := pod.Status.ContainerStatuses
+	if len(statuses) == 0 {
+		return nil
+	}
+	var best *corev1.ContainerStatus
+	bestScore := -1
+	for i := range statuses {
+		cs := &statuses[i]
+		score := 0
+		if !cs.Ready {
+			score += 100
+		}
+		if !isSidecarContainer(cs.Name) {
+			score += 20
+		}
+		if containerHasErrorState(*cs) {
+			score += 10
+		}
+		if cs.RestartCount > 0 {
+			score += 5
+		}
+		if score > bestScore {
+			bestScore = score
+			best = cs
+		}
+	}
+	return best
+}
+
+func selectPrimaryContainer(pod *corev1.Pod) string {
+	for _, ctr := range pod.Spec.Containers {
+		if !isSidecarContainer(ctr.Name) {
+			return ctr.Name
+		}
+	}
+	if len(pod.Spec.Containers) > 0 {
+		return pod.Spec.Containers[0].Name
+	}
+	return ""
+}
+
+func (c *K8sCollector) fetchPodDiagnostics(ctx context.Context, pod *corev1.Pod) *protocol.PodDiagnostics {
+	target := selectDiagnosticContainer(pod)
 	if target == nil {
 		return nil
 	}

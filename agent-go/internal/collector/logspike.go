@@ -133,10 +133,10 @@ func (c *K8sCollector) checkPostDeployLogSpike(
 	if ch == nil || ch.MinutesAgo < 0 || ch.MinutesAgo > postDeployScanMaxAgeMin {
 		return nil, "", ""
 	}
-	if len(pod.Spec.Containers) == 0 {
+	container := selectPrimaryContainer(pod)
+	if container == "" {
 		return nil, "", ""
 	}
-	container := pod.Spec.Containers[0].Name
 	stateKey := pod.Namespace + "/" + ch.Workload
 
 	st, exists := c.logSpikeStates[stateKey]

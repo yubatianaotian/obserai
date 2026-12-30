@@ -85,6 +85,27 @@ class AgentTests(unittest.TestCase):
         metrics={'volumes':[{'uid':'pv1','fresh':False,'capacity':12*1024**3,'percent':50}]}
         self.c.verify_actions(metrics,{'pvcs':[obj]});self.assertEqual(a['status'],'pending')
         metrics['volumes'][0]['fresh']=True;self.c.verify_actions(metrics,{'pvcs':[obj]});self.assertEqual(a['status'],'recovered')
+    def test_startup_grace_and_sidecar_container_selection(self):
+        import datetime
+        now=1800000000.0
+        iso=lambda ts:datetime.datetime.fromtimestamp(ts,datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        fresh_pod={
+            'metadata':{'creationTimestamp':iso(now-15)},
+            'spec':{'containers':[{'name':'app-analysis-rpc','readinessProbe':{'initialDelaySeconds':15,'periodSeconds':10,'failureThreshold':3}}]},
+            'status':{'phase':'Running','containerStatuses':[
+                {'name':'daprd','ready':False,'restartCount':0,'state':{'running':{'startedAt':iso(now-12)}}},
+                {'name':'app-analysis-rpc','ready':False,'restartCount':0,'state':{'running':{'startedAt':iso(now-10)}}},
+            ]},
+        }
+        self.assertTrue(agent.pod_in_startup_grace(fresh_pod,'ProbeNotReady',0,now=now))
+        self.assertFalse(agent.pod_in_startup_grace(fresh_pod,'ProbeNotReady',1,now=now))
+        self.assertFalse(agent.pod_in_startup_grace(fresh_pod,'CrashLoopBackOff',0,now=now))
+        self.assertFalse(agent.pod_in_startup_grace(fresh_pod,'ProbeNotReady',0,now=now+60))
+        self.assertEqual(agent.select_diagnostic_container(fresh_pod)['name'],'app-analysis-rpc')
+        # When app container is Ready and only sidecar is failing, select the sidecar.
+        sidecar_fail=copy.deepcopy(fresh_pod)
+        sidecar_fail['status']['containerStatuses'][1]['ready']=True
+        self.assertEqual(agent.select_diagnostic_container(sidecar_fail)['name'],'daprd')
 
 class InstallerTests(unittest.TestCase):
     def test_no_business_writes_or_secret_reads(self):

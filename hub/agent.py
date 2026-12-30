@@ -10,6 +10,85 @@ KUBE=os.getenv('KUBERNETES_URL','https://kubernetes.default.svc')
 ENV=os.getenv('ENVIRONMENT_ID','prod-cluster')
 NS='obserai-sandbox'
 
+SIDECAR_CONTAINERS = frozenset({
+    'daprd', 'istio-proxy', 'istio-init', 'envoy', 'linkerd-proxy',
+    'vault-agent', 'fluent-bit', 'fluentd', 'filebeat', 'logtail',
+    'otel-collector', 'jaeger-agent', 'cloud-sql-proxy', 'sql-proxy',
+    'aws-xray-daemon', 'datadog-agent',
+})
+MIN_POD_STARTUP_GRACE = 30
+MAX_POD_STARTUP_GRACE = 300
+
+
+def _probe_budget_seconds(probe):
+    if not isinstance(probe, dict):
+        return 0
+    initial = int(probe.get('initialDelaySeconds') or 0)
+    period = int(probe.get('periodSeconds') or 10)
+    threshold = int(probe.get('failureThreshold') or 3)
+    return max(0, initial) + max(1, period) * max(1, threshold)
+
+
+def pod_in_startup_grace(pod, reason, restarts, now=None):
+    if reason != 'ProbeNotReady' or int(restarts or 0) > 0:
+        return False
+    now = time.time() if now is None else float(now)
+    statuses = pod.get('status', {}).get('containerStatuses', [])
+    start_ts = 0.0
+    for cs in statuses:
+        if cs.get('lastState', {}).get('terminated') or cs.get('state', {}).get('terminated'):
+            return False
+        if cs.get('state', {}).get('waiting', {}).get('reason'):
+            return False
+        if cs.get('ready'):
+            continue
+        if cs.get('started') is False:
+            return True
+        started_at = cs.get('state', {}).get('running', {}).get('startedAt')
+        if started_at:
+            ts = memory_gitops.timestamp(started_at)
+            if ts > start_ts:
+                start_ts = ts
+    if start_ts <= 0:
+        raw_ts = pod.get('status', {}).get('startTime') or pod.get('metadata', {}).get('creationTimestamp')
+        if raw_ts:
+            start_ts = memory_gitops.timestamp(raw_ts)
+    if start_ts <= 0:
+        return False
+    max_sec = 0
+    for ctr in pod.get('spec', {}).get('containers', []):
+        sec = _probe_budget_seconds(ctr.get('startupProbe')) + _probe_budget_seconds(ctr.get('readinessProbe'))
+        if sec > max_sec:
+            max_sec = sec
+    grace = min(MAX_POD_STARTUP_GRACE, max(MIN_POD_STARTUP_GRACE, max_sec))
+    return max(0.0, now - start_ts) < grace
+
+
+def select_diagnostic_container(pod):
+    statuses = pod.get('status', {}).get('containerStatuses', [])
+    if not statuses:
+        return None
+    best = None
+    best_score = -1
+    for cs in statuses:
+        score = 0
+        if not cs.get('ready', False):
+            score += 100
+        if str(cs.get('name', '')).strip().lower() not in SIDECAR_CONTAINERS:
+            score += 20
+        waiting_reason = cs.get('state', {}).get('waiting', {}).get('reason')
+        cur_ec = cs.get('state', {}).get('terminated', {}).get('exitCode')
+        last_ec = cs.get('lastState', {}).get('terminated', {}).get('exitCode')
+        if waiting_reason or (cur_ec is not None and cur_ec != 0) or (last_ec is not None and last_ec != 0):
+            score += 10
+        if int(cs.get('restartCount', 0) or 0) > 0:
+            score += 5
+        if score > best_score:
+            best_score = score
+            best = cs
+    return best
+
+
 def stateless(spec):
     for volume in spec.get('volumes',[]):
         kinds=set(volume)-{'name'}
@@ -193,8 +272,7 @@ class Controller:
     def pod_diagnostics(self, pod):
         meta=pod.get('metadata',{})
         ns=meta.get('namespace','');name=meta.get('name','')
-        cs=pod.get('status',{}).get('containerStatuses',[])
-        target_cs=next((s for s in cs if not s.get('ready',False)), cs[0] if cs else None)
+        target_cs=select_diagnostic_container(pod)
         if not target_cs:return {}
         cname=target_cs.get('name','')
         last_term=target_cs.get('lastState',{}).get('terminated',{})
@@ -288,6 +366,7 @@ class Controller:
                 reason=next((r for r in waiting if r),summary['phase'] or 'NotReady')
                 if reason=='Running':reason='ProbeNotReady'
                 if any(s.get('lastState',{}).get('terminated',{}).get('reason')=='OOMKilled' and time.time()-memory_gitops.timestamp(s['lastState']['terminated'].get('finishedAt',''))<1800 for s in states):reason='OOMKilled（持续异常，需评估内存）'
+                if pod_in_startup_grace(pod, reason, summary['restarts']):continue
                 inc_obj={'kind':'Pod',**summary,'reason':reason}
                 if len([x for x in incidents if x.get('kind')=='Pod' and x.get('diagnostics')])<3:
                     diag_info=self.pod_diagnostics(pod)

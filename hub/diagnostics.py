@@ -32,6 +32,16 @@ import long_term_memory as memory
 import notifications
 
 DIAG_COOLDOWN = 1800  # 30 minutes per workload+reason fingerprint
+DIAG_NOT_READY_GRACE = 90  # Wait 90s of continuous non-severe NotReady (e.g. ProbeNotReady during restart/rollout)
+DIAG_OBSERVED_GAP_RESET = 120  # Reset observation window if pod was absent from abnormal incidents > 2 minutes
+
+
+def _not_ready_grace_seconds():
+    try:
+        val = int(os.getenv('DIAG_NOT_READY_GRACE_SECONDS', str(DIAG_NOT_READY_GRACE)))
+        return max(0, val)
+    except ValueError:
+        return DIAG_NOT_READY_GRACE
 
 
 def _workload_prefix(name):
@@ -102,6 +112,14 @@ def init(c):
         finished REAL DEFAULT 0
     )''')
     c.execute('CREATE INDEX IF NOT EXISTS ai_diag_fp ON ai_diagnostics(env, fingerprint, created)')
+    c.execute('''CREATE TABLE IF NOT EXISTS ai_diag_observed(
+        env TEXT NOT NULL,
+        pod_key TEXT NOT NULL,
+        reason TEXT DEFAULT '',
+        first_seen REAL NOT NULL,
+        last_seen REAL NOT NULL,
+        PRIMARY KEY(env, pod_key)
+    )''')
     c.execute("UPDATE ai_diagnostics SET status='error', root_cause='诊断服务重启中断' WHERE status='running'")
 
 
@@ -152,11 +170,12 @@ def _resource_context(inc, payload):
     }
 
 
-def ingest(c, env, payload):
+def ingest(c, env, payload, now=None):
     """Enqueue AI root-cause diagnosis for abnormal Pods (deduped per workload+reason)."""
     if not os.getenv('LLM_API_KEY') or not os.getenv('LLM_BASE_URL'):
         return 0
-    now = time.time()
+    now = time.time() if now is None else float(now)
+    grace_seconds = _not_ready_grace_seconds()
     incidents = payload.get('incidents') or []
     events = [e for e in payload.get('warning_events') or [] if isinstance(e, dict)]
     enqueued = 0
@@ -165,21 +184,58 @@ def ingest(c, env, payload):
         if ev.get('object_kind') == 'Pod' and ev.get('object_uid')
         and ev.get('reason') in ('FailedMount', 'FailedAttachVolume')
     }
+    current_pod_keys = set()
+    for inc in incidents:
+        if isinstance(inc, dict) and inc.get('kind') == 'Pod':
+            ns0 = str(inc.get('namespace') or '')
+            name0 = str(inc.get('name') or '')
+            uid0 = str(inc.get('uid') or '')
+            current_pod_keys.add(uid0 or f'{ns0}/{name0}')
 
     for inc in incidents:
         if not isinstance(inc, dict) or inc.get('kind') != 'Pod':
             continue
         ns = str(inc.get('namespace') or '')
         pod_name = str(inc.get('name') or '')
+        pod_uid = str(inc.get('uid') or '')
+        pod_key = pod_uid or f'{ns}/{pod_name}'
         reason = str(inc.get('reason') or '')
         restarts = int(inc.get('restarts') or 0)
         diag = inc.get('diagnostics') if isinstance(inc.get('diagnostics'), dict) else {}
         log_excerpt = str(diag.get('log_excerpt') or '').strip()
         exit_code = diag.get('exit_code')
 
-        # Only diagnose meaningful failures (avoid transient 10s startup NotReady)
-        severe_reason = any(k in reason for k in ('CrashLoopBackOff', 'OOMKilled', 'ImagePull', 'ErrImagePull', 'CreateContainer', 'RunContainerError', 'Error', 'PostDeployLogErrorSpike', 'LogErrorSpike'))
-        if not severe_reason and restarts < 2 and not log_excerpt and (ns, pod_name, inc.get('uid')) not in mount_failures:
+        # Severe/confirmed failures are diagnosed immediately. Transient startup states
+        # (e.g. ProbeNotReady / ContainerCreating / Pending during pod restart or rollout)
+        # must persist continuously past the grace window even when startup stdout logs exist.
+        severe_reason = any(k in reason for k in (
+            'CrashLoopBackOff', 'OOMKilled', 'ImagePull', 'ErrImagePull',
+            'InvalidImageName', 'CreateContainer', 'RunContainerError',
+            'Error', 'PostDeployLogErrorSpike', 'LogErrorSpike', 'Evicted',
+        ))
+        has_mount_failure = (ns, pod_name, inc.get('uid')) in mount_failures
+        immediate = severe_reason or restarts >= 2 or has_mount_failure
+        observed_seconds = 0
+        if not immediate:
+            obs = c.execute(
+                'SELECT first_seen, last_seen FROM ai_diag_observed WHERE env=? AND pod_key=?',
+                (env['id'], pod_key),
+            ).fetchone()
+            if obs is None or (now - float(obs['last_seen'])) > DIAG_OBSERVED_GAP_RESET:
+                c.execute(
+                    'INSERT OR REPLACE INTO ai_diag_observed(env, pod_key, reason, first_seen, last_seen) VALUES(?,?,?,?,?)',
+                    (env['id'], pod_key, reason, now, now),
+                )
+                continue
+            c.execute(
+                'UPDATE ai_diag_observed SET reason=?, last_seen=? WHERE env=? AND pod_key=?',
+                (reason, now, env['id'], pod_key),
+            )
+            observed_seconds = int(now - float(obs['first_seen']))
+            if observed_seconds < grace_seconds:
+                continue
+
+        if enqueued >= 2:
             continue
 
         workload = _workload_prefix(pod_name)
@@ -235,6 +291,8 @@ def ingest(c, env, payload):
             'log_excerpt': log_excerpt[:3500],
             'warning_events': rel_events,
         }
+        if observed_seconds > 0:
+            evidence['observed_not_ready_seconds'] = observed_seconds
         resources = _resource_context(inc, payload)
         if resources is not None:
             evidence['resource_context'] = resources
@@ -259,8 +317,16 @@ def ingest(c, env, payload):
              json.dumps(evidence, ensure_ascii=False), os.getenv('LLM_MODEL', ''), now),
         )
         enqueued += 1
-        if enqueued >= 2:
-            break
+
+    # Remove recovered or stale pod observation entries so future restarts start a fresh grace timer.
+    if current_pod_keys:
+        placeholders = ','.join('?' for _ in current_pod_keys)
+        c.execute(
+            f'DELETE FROM ai_diag_observed WHERE env=? AND (pod_key NOT IN ({placeholders}) OR last_seen<?)',
+            (env['id'], *current_pod_keys, now - 3600),
+        )
+    else:
+        c.execute('DELETE FROM ai_diag_observed WHERE env=?', (env['id'],))
     return enqueued
 
 
